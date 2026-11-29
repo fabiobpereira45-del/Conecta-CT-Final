@@ -8729,7 +8729,7 @@ function renderFormRequisicaoCertidao(form) {
         <div><label class="field-label">Filiação – Genitora (Mãe)</label><input id="rc-mae" placeholder="Nome da mãe / genitora" /></div>
       </div>
       <div class="field-row cols-2">
-        <div><label class="field-label">Contato Telefônico</label><input id="rc-responsavel" type="tel" placeholder="Telefone para o cartório se comunicar" /></div>
+        <div><label class="field-label">Nome para Contato Telefônico</label><input id="rc-responsavel" placeholder="Nome da pessoa para contato" /></div>
         <div><label class="field-label">Número de Contato / Telefone</label><input id="rc-contato" placeholder="(71) 99999-9999" /></div>
       </div>
 
@@ -9033,8 +9033,6 @@ function _requisicaoCorpoHtml() {
   const ctFormatado = _formatarNomeCt(ct)
   const obsTexto = v('rc-obs')
 
-  const respAssinTexto = 'Assinatura do Responsável / Representante'
-
   const corpo = `
   <div class="banner">${banner}</div>
   <h1>REQUISIÇÃO DE CERTIDÃO</h1>
@@ -9050,7 +9048,7 @@ function _requisicaoCorpoHtml() {
     ${linha('CPF', v('rc-cpf'))}
     ${linha('Filiação – Genitor (Pai)', v('rc-pai'))}
     ${linha('Filiação – Genitora (Mãe)', v('rc-mae'))}
-    ${linha('Contato Telefônico', v('rc-responsavel'))}
+    ${linha('Nome para Contato Telefônico', v('rc-responsavel'))}
     ${linha('Número de Contato / Telefone', v('rc-contato'))}
   </table>
   <h2>2. Certidão requerida</h2>
@@ -9075,10 +9073,6 @@ function _requisicaoCorpoHtml() {
       </div>
       <div style="border-top:1px solid #333;padding-top:6px;font-size:11px">Conselheiro(a) Tutelar Requisitante</div>
     </div>
-    <div>
-      <div style="height:70px;margin-bottom:4px"></div>
-      <div style="border-top:1px solid #333;padding-top:6px;font-size:11px">${respAssinTexto}</div>
-    </div>
   </div>
   <div class="obs"><strong>Observação legal (ECA, art. 136):</strong> em determinados casos, faz-se necessária a expedição da Certidão de Nascimento ou de Casamento dos pais ou responsáveis legais para fins de regularização documental.</div>`
   const estilo = `
@@ -9095,7 +9089,7 @@ function _requisicaoCorpoHtml() {
     .anotacoes{border:1px solid #dde3ec;border-radius:4px;padding:8px 10px;font-size:12px;line-height:1.6;background:#fafbfc;margin-top:6px}
     .obs{margin-top:12px;font-size:10.5px;color:#444;border-left:3px solid #1e3a5f;padding:6px 10px;background:#f8fafc}
     .local{margin-top:22px;text-align:right}
-    .assin{display:flex;justify-content:space-around;margin-top:36px}
+    .assin{display:flex;justify-content:center;margin-top:36px}
     .assin > div{width:46%;text-align:center}
     @media print{body{margin:14mm}}
   `
@@ -9321,7 +9315,7 @@ async function _gerarAnexoRequisicaoPDF() {
     ['CPF', v('rc-cpf')],
     ['Filiação – Genitor (Pai)', v('rc-pai')],
     ['Filiação – Genitora (Mãe)', v('rc-mae')],
-    ['Contato Telefônico', v('rc-responsavel')],
+    ['Nome para Contato Telefônico', v('rc-responsavel')],
     ['Número de Contato / Tel.', v('rc-contato')],
   ])
   secao('2. Certidão requerida', [
@@ -9378,14 +9372,10 @@ async function _gerarAnexoRequisicaoPDF() {
   pdf.text(`${v('rc-local') || 'Salvador'}, ${dataBr(v('rc-data')) || '____/____/______'}.`, margem + larguraUtil, y, { align: 'right' })
   y += 70
 
-  // Assinaturas
-  const conselheiroLinhaX1 = margem + 20
-  const conselheiroLinhaX2 = margem + larguraUtil / 2 - 15
-  const conselheiroCentroX = (conselheiroLinhaX1 + conselheiroLinhaX2) / 2
-
-  const respLinhaX1 = margem + larguraUtil / 2 + 15
-  const respLinhaX2 = margem + larguraUtil - 20
-  const respLinhaCentroX = (respLinhaX1 + respLinhaX2) / 2
+  // Assinatura do(a) conselheiro(a), centralizada
+  const conselheiroCentroX = margem + larguraUtil / 2
+  const conselheiroLinhaX1 = conselheiroCentroX - 120
+  const conselheiroLinhaX2 = conselheiroCentroX + 120
 
   if (assinaturaImg) {
     try {
@@ -9399,13 +9389,9 @@ async function _gerarAnexoRequisicaoPDF() {
 
   pdf.setDrawColor(51, 51, 51); pdf.setLineWidth(0.8)
   pdf.line(conselheiroLinhaX1, y, conselheiroLinhaX2, y)
-  pdf.line(respLinhaX1, y, respLinhaX2, y)
 
   pdf.setFont('helvetica', 'normal'); pdf.setFontSize(8.5); pdf.setTextColor(40, 40, 40)
   pdf.text('Conselheiro(a) Tutelar Requisitante', conselheiroCentroX, y + 11, { align: 'center' })
-
-  const respRotulo = 'Assinatura do Responsável / Representante'
-  pdf.text(respRotulo, respLinhaCentroX, y + 11, { align: 'center' })
   y += 24
 
   // Observação legal (ECA, art. 136)
