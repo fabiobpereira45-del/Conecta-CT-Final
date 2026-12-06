@@ -4522,14 +4522,175 @@ function _gestFaixaEtaria(idadeStr) {
   return n <= 5 ? '0–5 anos' : n <= 11 ? '6–11 anos' : n <= 14 ? '12–14 anos' : n <= 17 ? '15–17 anos' : '18+ anos';
 }
 
+// ── FILTROS E GESTÃO DE PULSEIRINHAS (ESTATÍSTICAS DE GRANDES EVENTOS) ──
+let _gestFiltros = { operacao: '', ano: '', status: '', ct: '', de: '', ate: '' };
+function _gestSetFiltro(k, v) { _gestFiltros[k] = v; renderContent(); }
+function _gestLimparFiltros() { _gestFiltros = { operacao: '', ano: '', status: '', ct: '', de: '', ate: '' }; renderContent(); }
+
+function _gestFiltrar(lista) {
+  const f = _gestFiltros;
+  return lista.filter(d => {
+    if (f.operacao && d.operacao !== f.operacao) return false;
+    if (f.ano && String(d.ano) !== f.ano) return false;
+    if (f.status && (d.status || 'Acolhido') !== f.status) return false;
+    if (f.ct && d.ct !== f.ct) return false;
+    if (f.de && (!d.data || d.data < f.de)) return false;
+    if (f.ate && (!d.data || d.data > f.ate)) return false;
+    return true;
+  });
+}
+// Data (yyyy-mm-dd, horário local) em que a pulseirinha foi registrada
+function _gestDataPuls(p) {
+  const t = new Date(p.criadoEm);
+  if (isNaN(t)) return '';
+  return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
+}
+// Pulseirinhas não têm operação, status nem CT: só filtram por ano e período
+function _gestFiltrarPuls(lista) {
+  const f = _gestFiltros;
+  if (!f.ano && !f.de && !f.ate) return lista;
+  return lista.filter(p => {
+    const dt = _gestDataPuls(p);
+    if (f.ano && dt.slice(0, 4) !== f.ano) return false;
+    if (f.de && (!dt || dt < f.de)) return false;
+    if (f.ate && (!dt || dt > f.ate)) return false;
+    return true;
+  });
+}
+
+function _gestFiltrosHtml(todos, todasPuls) {
+  const f = _gestFiltros;
+  const uniq = a => [...new Set(a.filter(Boolean))];
+  const ops = uniq([...GE_OPERACOES.filter(o => o !== 'Réveillon'), ...todos.map(d => d.operacao)]);
+  const anos = uniq([...todos.map(d => String(d.ano || '')), ...todasPuls.map(p => _gestDataPuls(p).slice(0, 4))]).sort().reverse();
+  const status = uniq(todos.map(d => d.status || 'Acolhido'));
+  const cts = uniq(todos.map(d => d.ct)).sort();
+  const ativos = Object.values(f).filter(Boolean).length;
+  const sel = (k, rot, opts) => `<div class="field-group" style="min-width:150px;flex:1">
+      <label class="field-label">${rot}</label>
+      <select onchange="_gestSetFiltro('${k}', this.value)"><option value="">Todos</option>
+        ${opts.map(o => `<option value="${esc(o)}" ${f[k] === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}
+      </select></div>`;
+  const data = (k, rot) => `<div class="field-group" style="min-width:140px;flex:1">
+      <label class="field-label">${rot}</label>
+      <input type="date" value="${esc(f[k])}" onchange="_gestSetFiltro('${k}', this.value)" /></div>`;
+  return `
+  <div class="card card-pad" style="margin-bottom:18px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+      <strong style="font-size:13px">🔎 Filtros${ativos ? ` <span style="color:var(--primary)">· ${ativos} ativo(s)</span>` : ''}</strong>
+      ${ativos ? '<button class="btn btn-outline btn-sm" onclick="_gestLimparFiltros()">Limpar filtros</button>' : ''}
+    </div>
+    <div style="display:flex;gap:12px;flex-wrap:wrap">
+      ${sel('operacao', 'Operação', ops)}${sel('ano', 'Ano / Edição', anos)}${sel('status', 'Status', status)}${sel('ct', 'Conselho Tutelar', cts)}
+      ${data('de', 'Data inicial')}${data('ate', 'Data final')}
+    </div>
+    <div style="font-size:11px;color:var(--text-muted);margin-top:8px">Nas pulseirinhas só valem Ano e Período (elas não guardam operação, status nem conselho).</div>
+  </div>`;
+}
+
+function _gestPainelPulsHtml(lista, total) {
+  const fmt = iso => { const t = new Date(iso); return isNaN(t) ? '--' : t.toLocaleDateString('pt-BR') + ' ' + t.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }); };
+  const linhas = lista.map(p => `
+    <tr data-txt="${esc([p.criancaNome, p.respNome, p.respTel, p.endBairro, p.conselheiro].join(' ').toLowerCase())}">
+      <td><strong>${esc(p.criancaNome)}</strong><div style="font-size:11px;color:var(--text-muted)">${esc(p.criancaIdade || 'idade não informada')}</div></td>
+      <td>${esc(p.respNome)}<div style="font-size:11px;color:var(--text-muted)">${esc(p.respParentesco || '')}</div></td>
+      <td>${esc(p.respTel)}</td>
+      <td>${esc(p.endBairro || '--')}</td>
+      <td style="white-space:nowrap">${fmt(p.criadoEm)}<div style="font-size:11px;color:var(--text-muted)">${esc(p.conselheiro || '')}</div></td>
+      <td style="white-space:nowrap">
+        <button class="btn btn-outline btn-sm" onclick="showEditPulseirinhaModal('${esc(p.id)}')">✏️ Editar</button>
+        <button class="btn btn-outline btn-sm" style="color:var(--danger)" onclick="excluirPulseirinha('${esc(p.id)}')">🗑️ Excluir</button>
+      </td>
+    </tr>`).join('');
+  return `
+  <div class="dash-grupo" id="gest-puls-painel"><div class="dash-grupo-t" style="--g-c:#db2777">Gerenciar pulseirinhas</div>
+    <div class="card card-pad">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+        <span style="font-size:12px;color:var(--text-muted)">Mostrando ${lista.length} de ${total} pulseirinha(s). Corrija um lançamento errado em Editar ou remova-o em Excluir: as estatísticas se atualizam na hora.</span>
+        <input placeholder="Buscar criança, responsável, telefone ou bairro…" oninput="_gestPulsBuscar(this.value)" style="max-width:340px" />
+      </div>
+      ${lista.length ? `<div class="table-wrap"><table>
+        <thead><tr><th>Criança / Adolescente</th><th>Responsável</th><th>Telefone</th><th>Bairro</th><th>Registrada em</th><th></th></tr></thead>
+        <tbody>${linhas}</tbody></table></div>` : '<div class="empty"><p>Nenhuma pulseirinha neste filtro.</p></div>'}
+    </div>
+  </div>`;
+}
+function _gestPulsBuscar(v) {
+  const q = String(v || '').trim().toLowerCase();
+  document.querySelectorAll('#gest-puls-painel tbody tr').forEach(tr => { tr.style.display = !q || tr.dataset.txt.includes(q) ? '' : 'none'; });
+}
+
+function showEditPulseirinhaModal(id) {
+  const p = _loadGePulseirinhas().find(x => x.id === id);
+  if (!p) { showToast('Pulseirinha não encontrada.'); return; }
+  const campo = (rot, idc, val, extra) => `<div class="field-group"><label class="field-label">${rot}</label><input id="pe-${idc}" value="${esc(val || '')}" ${extra || ''} /></div>`;
+  document.getElementById('modal-root').innerHTML = `
+  <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+    <div class="modal-box" style="max-width:640px;width:95vw;max-height:92vh;overflow-y:auto;padding:24px">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid var(--border);padding-bottom:14px;margin-bottom:16px">
+        <h3 style="margin:0;font-size:18px;font-weight:700">✏️ Editar pulseirinha</h3>
+        <button class="btn btn-outline btn-sm" onclick="closeModal()" style="border:none;font-size:16px">✕</button>
+      </div>
+      <div style="display:grid;grid-template-columns:2fr 1fr;gap:12px;margin-bottom:12px">
+        ${campo('Nome da criança/adolescente *', 'crianca-nome', p.criancaNome)}${campo('Idade', 'crianca-idade', p.criancaIdade)}
+      </div>
+      <div style="display:grid;grid-template-columns:2fr 1fr;gap:12px;margin-bottom:12px">
+        ${campo('Nome do responsável *', 'resp-nome', p.respNome)}
+        <div class="field-group"><label class="field-label">Grau de parentesco</label>
+          <select id="pe-resp-parentesco">${[...new Set([...GE_PARENTESCOS, p.respParentesco].filter(Boolean))].map(g => `<option value="${esc(g)}" ${g === p.respParentesco ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 2fr 1fr;gap:12px;margin-bottom:12px">
+        ${campo('Telefone *', 'resp-tel', p.respTel)}${campo('Logradouro', 'end-logradouro', p.endLogradouro)}${campo('Número', 'end-numero', p.endNumero)}
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 2fr 1fr 1fr;gap:12px;margin-bottom:16px">
+        ${campo('CEP', 'end-cep', p.endCep, 'maxlength="9"')}${campo('Bairro', 'end-bairro', p.endBairro)}${campo('Cidade', 'end-cidade', p.endCidade)}${campo('UF', 'end-uf', p.endUf, 'maxlength="2"')}
+      </div>
+      <div class="modal-footer" style="display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--border);padding-top:16px">
+        <button class="btn btn-outline" onclick="closeModal()">Cancelar</button>
+        <button class="btn btn-primary" onclick="salvarEdicaoPulseirinha('${esc(p.id)}')">💾 Salvar alterações</button>
+      </div>
+    </div>
+  </div>`;
+}
+function salvarEdicaoPulseirinha(id) {
+  const p = _loadGePulseirinhas().find(x => x.id === id);
+  if (!p) { showToast('Pulseirinha não encontrada.'); return; }
+  const v = k => (document.getElementById('pe-' + k)?.value || '').trim();
+  if (!v('crianca-nome')) { showToast('Informe o nome da criança/adolescente.'); return; }
+  if (!v('resp-nome')) { showToast('Informe o nome do responsável.'); return; }
+  if (!v('resp-tel')) { showToast('Informe o telefone do responsável.'); return; }
+  Object.assign(p, {
+    criancaNome: v('crianca-nome'), criancaIdade: v('crianca-idade'),
+    respNome: v('resp-nome'), respParentesco: document.getElementById('pe-resp-parentesco')?.value || p.respParentesco, respTel: v('resp-tel'),
+    endCep: v('end-cep'), endLogradouro: v('end-logradouro'), endNumero: v('end-numero'),
+    endBairro: v('end-bairro'), endCidade: v('end-cidade'), endUf: v('end-uf'),
+    editadoEm: new Date().toISOString(), editadoPor: currentUser?.name || ''
+  });
+  _saveGePulseirinhas();
+  closeModal();
+  renderContent();
+  showToast('Pulseirinha atualizada.');
+}
+function excluirPulseirinha(id) {
+  const dados = _loadGePulseirinhas();
+  const i = dados.findIndex(x => x.id === id);
+  if (i < 0) return;
+  if (!confirm('Excluir a pulseirinha de "' + dados[i].criancaNome + '"? Ela deixará de contar nas estatísticas e não pode ser recuperada.')) return;
+  dados.splice(i, 1);
+  _saveGePulseirinhas();
+  renderContent();
+  showToast('Pulseirinha excluída.');
+}
+
 function renderGeEstatisticas() {
-  const dados = _loadGrandesEventos();
+  const todos = _loadGrandesEventos();
+  const dados = _gestFiltrar(todos);
   const filhos = dados.flatMap(d => _geGetFilhos(d));
   const totalFamilias = dados.length;
   const totalCriancas = filhos.length || dados.reduce((a, d) => a + Math.max(1, _geGetFilhos(d).length), 0);
   const totalAcolhidos = dados.filter(d => d.status === 'Acolhido').length;
 
-  if (!dados.length && !_loadGePulseirinhas().length) {
+  if (!todos.length && !_loadGePulseirinhas().length) {
     return `
     <div class="page-header"><h2>Estatísticas de Grandes Eventos</h2><p>Salvador Acolhe · Carnaval e Réveillon</p></div>
     <div class="card card-pad empty"><p style="font-weight:600;margin-bottom:4px">Nenhum acolhimento ou pulseirinha cadastrado ainda</p>
@@ -4562,7 +4723,8 @@ function renderGeEstatisticas() {
     { tipo: 'bar', titulo: 'Bairro de Residência da Família', entries: _gestAgrupar(dados, d => d.endBairro) },
   ];
 
-  const pulseirinhas = _loadGePulseirinhas();
+  const todasPuls = _loadGePulseirinhas();
+  const pulseirinhas = _gestFiltrarPuls(todasPuls);
   const gPulseirinhas = [
     { tipo: 'bar', titulo: 'Grau de Parentesco (Pulseirinhas)', entries: _gestAgrupar(pulseirinhas, p => p.respParentesco) },
     { tipo: 'bar', titulo: 'Bairro de Residência (Pulseirinhas)', entries: _gestAgrupar(pulseirinhas, p => p.endBairro) },
@@ -4665,6 +4827,7 @@ function renderGeEstatisticas() {
     <h2>Estatísticas de Grandes Eventos</h2>
     <p>Salvador Acolhe · Carnaval e Réveillon · dados de todos os acolhimentos cadastrados</p>
   </div>
+  ${_gestFiltrosHtml(todos, todasPuls)}
   <div class="dash-kpis">
     ${kpi('Crianças Acolhidas', totalCriancas, `em ${totalFamilias} atendimentos/famílias`, '#ff6b6b')}
     ${kpi('Famílias Atendidas', totalFamilias, 'cadastros de acolhimento', '#ffb938')}
@@ -4673,7 +4836,9 @@ function renderGeEstatisticas() {
     ${kpi('Centro mais Acionado', centroTop ? centroTop.label : '—', centroTop ? _dashFmtPct(_dashPct(centroTop.valor, totalFamilias)) + ' dos atendimentos' : 'sem dados', '#a78bfa')}
     ${kpi('Pulseirinhas Emitidas', totalPulseirinhas, 'crianças/adolescentes identificados', '#db2777')}
   </div>
-  ${corpo}`;
+  ${grupos.length ? '' : '<div class="card card-pad empty"><p style="font-weight:600">Nenhum registro com os filtros escolhidos.</p></div>'}
+  ${corpo}
+  ${_gestPainelPulsHtml(pulseirinhas, todasPuls.length)}`;
 }
 
 // ── AGENDA ──
@@ -12067,7 +12232,7 @@ function showGrandesEventosModal(idx) {
         <div class="field-group">
           <label class="field-label">Operação Municipal *</label>
           <select id="ge-in-operacao">
-            ${GE_OPERACOES.map(o => `<option value="${o}" ${d.operacao===o?'selected':''}>${o==='Carnaval'?'🎭 Carnaval':(o==='Réveillon'?'🎆 Réveillon':o)}</option>`).join('')}
+            ${GE_OPERACOES.filter(o => o !== 'Réveillon' || d.operacao === 'Réveillon').map(o => `<option value="${o}" ${d.operacao===o?'selected':''}>${o==='Carnaval'?'🎭 Carnaval':(o==='Réveillon'?'🎆 Réveillon':o)}</option>`).join('')}
           </select>
         </div>
         <div class="field-group">
@@ -12077,6 +12242,7 @@ function showGrandesEventosModal(idx) {
         <div class="field-group">
           <label class="field-label">Status do Acolhimento</label>
           <select id="ge-in-status">
+            <option value="Encaminhando para Acolhimento" ${d.status==='Encaminhando para Acolhimento'?'selected':''}>🟡 Encaminhando para Acolhimento</option>
             <option value="Acolhido" ${d.status==='Acolhido'?'selected':''}>🟢 Acolhido no Posto</option>
             <option value="Desacolhido / Entregue" ${d.status==='Desacolhido / Entregue'?'selected':''}>⚪ Desacolhido / Entregue aos Pais</option>
             <option value="Transferido" ${d.status==='Transferido'?'selected':''}>🔄 Transferido de Posto</option>
