@@ -4598,6 +4598,7 @@ function _gestPainelPulsHtml(lista, total) {
       <td>${esc(p.endBairro || '--')}</td>
       <td style="white-space:nowrap">${fmt(p.criadoEm)}<div style="font-size:11px;color:var(--text-muted)">${esc(p.conselheiro || '')}</div></td>
       <td style="white-space:nowrap">
+        <button class="btn btn-outline btn-sm" onclick="showVerPulseirinhaModal('${esc(p.id)}')">👁️ Ver</button>
         <button class="btn btn-outline btn-sm" onclick="showEditPulseirinhaModal('${esc(p.id)}')">✏️ Editar</button>
         <button class="btn btn-outline btn-sm" style="color:var(--danger)" onclick="excluirPulseirinha('${esc(p.id)}')">🗑️ Excluir</button>
       </td>
@@ -4618,6 +4619,53 @@ function _gestPainelPulsHtml(lista, total) {
 function _gestPulsBuscar(v) {
   const q = String(v || '').trim().toLowerCase();
   document.querySelectorAll('#gest-puls-painel tbody tr').forEach(tr => { tr.style.display = !q || tr.dataset.txt.includes(q) ? '' : 'none'; });
+}
+
+function showVerPulseirinhaModal(id) {
+  const p = _loadGePulseirinhas().find(x => x.id === id);
+  if (!p) { showToast('Pulseirinha não encontrada.'); return; }
+  const dh = iso => { const t = new Date(iso); return isNaN(t) ? '--' : t.toLocaleDateString('pt-BR') + ' às ' + t.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }); };
+  const item = (rot, val) => `<div style="min-width:0"><div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.4px;color:var(--text-muted)">${rot}</div><div style="font-size:14px;margin-top:2px;word-break:break-word">${val ? esc(val) : '<span style="color:var(--text-muted)">Não informado</span>'}</div></div>`;
+  const faixa = _gestFaixaEtaria(p.criancaIdade);
+  const endereco = [p.endLogradouro, p.endNumero].filter(Boolean).join(', ');
+  const cidade = [p.endCidade, p.endUf].filter(Boolean).join(' - ');
+  const titulo = t => `<div style="background:#cfe2f7;border-left:5px solid #1e3a5f;color:#0f2d59;padding:7px 12px;font-weight:700;font-size:12px;letter-spacing:.5px;margin:16px 0 12px;border-radius:0 4px 4px 0">${t}</div>`;
+  document.getElementById('modal-root').innerHTML = `
+  <div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+    <div class="modal-box" style="max-width:640px;width:95vw;max-height:92vh;overflow-y:auto;padding:24px">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid var(--border);padding-bottom:14px">
+        <div>
+          <div style="display:flex;align-items:center;gap:8px"><span style="font-size:24px">🪪</span><h3 style="margin:0;font-size:18px;font-weight:700">Ficha da Pulseirinha</h3></div>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:2px">Registrada em ${dh(p.criadoEm)}${p.conselheiro ? ' por ' + esc(p.conselheiro) : ''}</div>
+        </div>
+        <button class="btn btn-outline btn-sm" onclick="closeModal()" style="border:none;font-size:16px">✕</button>
+      </div>
+      ${titulo('👶 DADOS DA CRIANÇA / ADOLESCENTE')}
+      <div style="display:grid;grid-template-columns:2fr 1fr 1fr;gap:14px">
+        ${item('Nome completo', p.criancaNome)}${item('Idade', p.criancaIdade)}${item('Faixa etária', faixa)}
+      </div>
+      ${titulo('👨‍👩‍👧 DADOS DO RESPONSÁVEL')}
+      <div style="display:flex;gap:16px;align-items:flex-start">
+        ${p.respFoto ? `<img src="${esc(p.respFoto)}" alt="Foto do responsável" style="width:96px;height:96px;object-fit:cover;border-radius:10px;border:1px solid var(--border);flex-shrink:0" />` : ''}
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;flex:1">
+          <div style="grid-column:span 2">${item('Nome completo', p.respNome)}</div>
+          ${item('Grau de parentesco', p.respParentesco)}${item('Telefone', p.respTel)}
+        </div>
+      </div>
+      ${titulo('📍 ENDEREÇO')}
+      <div style="display:grid;grid-template-columns:2fr 1fr;gap:14px;margin-bottom:12px">
+        ${item('Logradouro / número', endereco)}${item('CEP', p.endCep)}
+      </div>
+      <div style="display:grid;grid-template-columns:2fr 1fr;gap:14px">
+        ${item('Bairro', p.endBairro)}${item('Cidade / UF', cidade)}
+      </div>
+      ${p.editadoEm ? `<div style="font-size:11px;color:var(--text-muted);margin-top:16px">Última edição em ${dh(p.editadoEm)}${p.editadoPor ? ' por ' + esc(p.editadoPor) : ''}</div>` : ''}
+      <div class="modal-footer" style="display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--border);padding-top:16px;margin-top:18px">
+        <button class="btn btn-outline" onclick="showEditPulseirinhaModal('${esc(p.id)}')">✏️ Editar</button>
+        <button class="btn btn-primary" onclick="closeModal()">Fechar</button>
+      </div>
+    </div>
+  </div>`;
 }
 
 function showEditPulseirinhaModal(id) {
