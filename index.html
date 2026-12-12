@@ -1294,7 +1294,7 @@ function _extrairNomeAssistido() {
   if (!docs.length) return ''
   const candidatos = []
   docs.forEach(doc => {
-    doc.querySelectorAll('input[type="text"], input:not([type]), textarea').forEach(inp => {
+    doc.querySelectorAll('input[type="text"]:not([data-dm]), input:not([type]), textarea').forEach(inp => {
       const val = (inp.value || '').trim()
       if (!val) return
       let contexto = ''
@@ -7011,6 +7011,8 @@ function renderForm03(form) {
   </div>
   <!-- Tudo abaixo é interface de tela — fica fora de .form-document, não entra no Word nem na impressão -->
   <div class="no-print">
+    ${_f03AnexosHtml()}
+
     <!-- Direcionar (atendente) -->
     <div id="f03-bloco-direcionar" style="margin-top:20px;padding:16px;background:var(--primary-subtle);border-radius:12px;border:1px solid var(--primary)">
       <div style="font-size:13px;font-weight:700;color:var(--primary);margin-bottom:12px">📨 Direcionar para Conselheiro do CT</div>
@@ -7679,6 +7681,7 @@ async function _f03Inicializar() {
     const data = document.getElementById('f03a-data'), hora = document.getElementById('f03a-hora')
     if (data) data.value = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`
     if (hora) hora.value = now.toTimeString().slice(0, 5)
+    _f03Anexos = []; _f03AnexosFila = []; _f03AnexosIndisponivel = false; _f03AnexosRender()
     _f03CarregarConselheiros('f03-dest')
     return
   }
@@ -7693,11 +7696,14 @@ async function _f03Inicializar() {
     const i = fichasEnviadas.findIndex(x => x.protocolo === f.protocolo)
     if (i >= 0) { fichasEnviadas[i].lida = true; _saveState(); buildNav() }
   }
+  _f03Anexos = []; _f03AnexosFila = []; _f03AnexosIndisponivel = false
   _f03Render()
+  _f03AnexosCarregar()
 }
 
 function _f03Render() {
   const f = _f03Ficha
+  _f03AnexosRender()
   const banner = document.getElementById('council-banner')
   if (banner && f.ct_destino) banner.outerHTML = _councilBannerHtml(3, f.ct_destino)
   document.getElementById('f03-protocolo').textContent = f.protocolo
@@ -7748,6 +7754,234 @@ function _f03Render() {
   if (dest) _f03CarregarConselheiros('f03-remeter', { excluirId: currentUser.id, ct: f.ct_destino })
 }
 
+// ── ANEXOS DA FICHA DE ATENDIMENTO (certidão, RG, comprovante, fotos…) ──
+// Ficha nova: os arquivos ficam na fila (memória) e sobem quando a ficha é direcionada.
+// Ficha já criada: sobem na hora para a tabela fichas_anexos (migração 019).
+const F03_ANEXO_CATEGORIAS = ['Certidão de Nascimento', 'RG / CPF / CNH', 'Comprovante de Residência', 'Foto', 'Declaração Escolar', 'Cartão de Vacina / Saúde', 'Laudo / Relatório', 'Outro']
+const F03_ANEXO_MAX_QTD = 15
+const F03_ANEXO_MAX_PDF = 2 * 1024 * 1024
+let _f03Anexos = []            // anexos da ficha aberta (sem o conteúdo, só os dados de listagem)
+let _f03AnexosFila = []        // anexos escolhidos antes da ficha existir
+let _f03AnexosIndisponivel = false
+let _f03AnexoBlobUrl = null
+
+function _f03AnexosPodeEditar() {
+  if (!_f03Ficha) return true   // ficha nova: quem está preenchendo
+  return _f03EhDestinatario(_f03Ficha) || currentUser?.role === 'master'
+}
+function _f03AnexoTamanho(bytes) {
+  return bytes >= 1048576 ? (bytes / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(bytes / 1024)) + ' KB'
+}
+
+function _f03AnexosHtml() {
+  return `
+    <!-- Documentos anexados (certidão, RG, comprovante, fotos…) -->
+    <div id="f03-anexos" style="margin-top:20px;padding:16px;background:var(--card);border-radius:12px;border:1px solid var(--border)">
+      <div style="font-size:13px;font-weight:700;margin-bottom:4px">📎 Documentos anexados <span id="f03-anexos-qtd" style="font-weight:500;color:var(--text-muted)"></span></div>
+      <div style="font-size:11.5px;color:var(--text-muted)">Certidão de nascimento, RG, comprovante de residência, fotos e outros. Aceita imagem (JPG, PNG) e PDF de até 2 MB. Fotos são reduzidas automaticamente.</div>
+      <div id="f03-anexos-controles" style="display:grid;grid-template-columns:1fr auto auto;gap:10px;align-items:end;margin-top:12px">
+        <div><label class="field-label">Tipo de documento</label>
+          <select id="f03-anexo-cat">${F03_ANEXO_CATEGORIAS.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select></div>
+        <button class="btn btn-outline" type="button" onclick="document.getElementById('f03-anexo-arquivo').click()">📁 Anexar arquivo</button>
+        <button class="btn btn-outline" type="button" onclick="document.getElementById('f03-anexo-camera').click()">📷 Câmera</button>
+        <input id="f03-anexo-arquivo" type="file" multiple accept="image/*,application/pdf" style="display:none" onchange="_f03AnexosEscolher(event)" />
+        <input id="f03-anexo-camera" type="file" accept="image/*" capture="environment" style="display:none" onchange="_f03AnexosEscolher(event)" />
+      </div>
+      <div id="f03-anexos-aviso" style="display:none;margin-top:10px;font-size:12px;padding:8px 12px;border-radius:8px"></div>
+      <div id="f03-anexos-lista" style="margin-top:12px;display:grid;gap:8px"></div>
+    </div>`
+}
+
+function _f03AnexosRender() {
+  const lista = document.getElementById('f03-anexos-lista')
+  if (!lista) return
+  const itens = _f03Ficha ? _f03Anexos : _f03AnexosFila
+  const pode = _f03AnexosPodeEditar()
+  const ctrl = document.getElementById('f03-anexos-controles')
+  if (ctrl) ctrl.style.display = pode && !_f03AnexosIndisponivel ? 'grid' : 'none'
+  const qtd = document.getElementById('f03-anexos-qtd')
+  if (qtd) qtd.textContent = itens.length ? `(${itens.length})` : ''
+  const aviso = document.getElementById('f03-anexos-aviso')
+  if (aviso) {
+    const msg = _f03AnexosIndisponivel
+      ? '⚠️ O recurso de anexos ainda não foi ativado no banco de dados. Peça ao administrador para executar a migração 019_fichas_anexos.sql.'
+      : (!_f03Ficha && itens.length ? 'ℹ️ Estes arquivos serão enviados junto com a ficha quando você clicar em Direcionar.' : '')
+    aviso.style.display = msg ? 'block' : 'none'
+    aviso.style.background = _f03AnexosIndisponivel ? '#fff7ed' : '#eff6ff'
+    aviso.style.color = _f03AnexosIndisponivel ? '#9a3412' : '#1d4ed8'
+    aviso.textContent = msg
+  }
+  if (!itens.length) {
+    lista.innerHTML = `<div style="font-size:12px;color:var(--text-muted)">Nenhum documento anexado${pode && !_f03AnexosIndisponivel ? ' ainda.' : '.'}</div>`
+    return
+  }
+  const dh = iso => { const t = new Date(iso); return isNaN(t) ? '' : t.toLocaleDateString('pt-BR') + ' ' + t.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) }
+  lista.innerHTML = itens.map(a => {
+    const id = esc(a.id || a.idLocal)
+    const local = !a.id
+    return `<div style="display:flex;align-items:center;gap:10px;padding:8px 12px;border:1px solid var(--border);border-radius:10px;flex-wrap:wrap">
+      <span style="font-size:20px">${String(a.mime).startsWith('image/') ? '🖼️' : '📄'}</span>
+      <div style="flex:1;min-width:160px">
+        <div style="font-size:13px;font-weight:600;word-break:break-all">${esc(a.nome)}</div>
+        <div style="font-size:11px;color:var(--text-muted)"><span style="background:var(--primary-subtle);color:var(--primary);padding:1px 7px;border-radius:8px;font-weight:600">${esc(a.categoria || 'Outro')}</span>
+          · ${_f03AnexoTamanho(a.tamanho || 0)}${a.enviado_por ? ' · ' + esc(a.enviado_por) : ''}${a.created_at ? ' · ' + dh(a.created_at) : ''}${local ? ' · aguardando envio' : ''}</div>
+      </div>
+      <button class="btn btn-outline btn-sm" type="button" onclick="_f03AnexoVer('${id}')">👁️ Ver</button>
+      ${pode ? `<button class="btn btn-outline btn-sm" type="button" style="color:var(--danger)" onclick="_f03AnexoRemover('${id}')">🗑️ Remover</button>` : ''}
+    </div>`
+  }).join('')
+}
+
+async function _f03AnexosCarregar() {
+  const f = _f03Ficha
+  if (!f) return
+  let itens = []
+  try {
+    const r = await fetch(`${_SB_URL}/rest/v1/fichas_anexos?protocolo=eq.${encodeURIComponent(f.protocolo)}&select=id,categoria,nome,mime,tamanho,enviado_por,created_at&order=created_at.asc`, { headers: _sbHeaders() })
+    if (r.ok) { itens = await r.json(); _f03AnexosIndisponivel = false }
+    else { _f03AnexosIndisponivel = r.status === 404 || /fichas_anexos/.test(await r.text().catch(() => '')) }
+  } catch (e) { console.warn('anexos não carregados', e) }
+  if (_f03Ficha?.protocolo !== f.protocolo) return   // o usuário já abriu outra ficha
+  _f03Anexos = itens
+  _f03AnexosRender()
+}
+
+// Lê o arquivo e devolve { nome, mime, tamanho, categoria, dados (data URL) }
+async function _f03AnexoPreparar(file, categoria) {
+  const ehImagem = String(file.type).startsWith('image/')
+  const ehPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name)
+  if (!ehImagem && !ehPdf) throw new Error('envie apenas imagem (JPG, PNG) ou PDF.')
+  if (ehImagem) {
+    const dados = await _geComprimirImagemAnexo(file)
+    return { nome: file.name.replace(/\.[^.]+$/, '') + '.jpg', mime: 'image/jpeg', tamanho: Math.round(dados.length * 0.75), categoria, dados }
+  }
+  if (file.size > F03_ANEXO_MAX_PDF) throw new Error('o PDF passa de 2 MB (' + _f03AnexoTamanho(file.size) + ').')
+  const dados = await new Promise((ok, err) => {
+    const rd = new FileReader()
+    rd.onload = () => ok(rd.result)
+    rd.onerror = () => err(new Error('não foi possível ler o arquivo.'))
+    rd.readAsDataURL(file)
+  })
+  return { nome: file.name, mime: 'application/pdf', tamanho: file.size, categoria, dados }
+}
+
+async function _f03AnexoEnviar(protocolo, a) {
+  const r = await fetch(`${_SB_URL}/rest/v1/fichas_anexos`, {
+    method: 'POST', headers: { ..._sbHeaders(), 'Prefer': 'return=representation' },
+    body: JSON.stringify({ protocolo, categoria: a.categoria, nome: a.nome, mime: a.mime, tamanho: a.tamanho, dados: a.dados,
+      enviado_por: currentUser?.name || null, enviado_por_id: currentUser?.id || null })
+  })
+  if (!r.ok) {
+    const t = await r.text().catch(() => '')
+    if (r.status === 404 || /fichas_anexos/.test(t)) { _f03AnexosIndisponivel = true; _f03AnexosRender(); throw new Error('recurso de anexos ainda não ativado no banco.') }
+    throw new Error(t || ('erro ' + r.status))
+  }
+  const row = (await r.json())[0]
+  delete row.dados
+  return row
+}
+
+async function _f03AnexosEscolher(ev) {
+  const arquivos = [...(ev.target.files || [])]
+  ev.target.value = ''
+  if (!arquivos.length) return
+  if (!_f03AnexosPodeEditar()) { showToast('Somente o conselheiro responsável ou o master pode anexar documentos.'); return }
+  const categoria = document.getElementById('f03-anexo-cat')?.value || 'Outro'
+  let enviados = 0
+  for (const file of arquivos) {
+    if ((_f03Ficha ? _f03Anexos : _f03AnexosFila).length >= F03_ANEXO_MAX_QTD) { showToast('Limite de ' + F03_ANEXO_MAX_QTD + ' documentos por ficha.'); break }
+    try {
+      const a = await _f03AnexoPreparar(file, categoria)
+      if (_f03Ficha) {
+        _f03Anexos.push(await _f03AnexoEnviar(_f03Ficha.protocolo, a))
+        _f03Log(_f03Ficha.protocolo, 'anexo_adicionado', { nome: a.nome, categoria: a.categoria })
+      } else {
+        _f03AnexosFila.push({ ...a, idLocal: 'l' + Date.now() + Math.random().toString(36).slice(2, 6) })
+      }
+      enviados++
+      _f03AnexosRender()
+    } catch (e) { showToast('"' + file.name + '": ' + e.message) }
+  }
+  if (enviados) showToast(_f03Ficha ? '📎 ' + enviados + ' documento(s) anexado(s).' : '📎 ' + enviados + ' documento(s) na fila. Eles serão enviados ao direcionar a ficha.')
+}
+
+// Depois que a ficha nova é criada (Direcionar), sobe o que estava na fila
+async function _f03AnexosEnviarFila(protocolo) {
+  if (!_f03AnexosFila.length) { _f03Anexos = []; _f03AnexosRender(); return }
+  const fila = _f03AnexosFila
+  _f03AnexosFila = []
+  const enviados = []
+  let falhas = 0
+  for (const a of fila) {
+    try { await _f03AnexoEnviar(protocolo, a); enviados.push({ nome: a.nome, categoria: a.categoria }) } catch (e) { falhas++ }
+  }
+  if (enviados.length) _f03Log(protocolo, 'anexo_adicionado', { quantidade: enviados.length, arquivos: enviados })
+  if (falhas) showToast('⚠️ ' + falhas + ' documento(s) não foram enviados. Anexe novamente na ficha.')
+  await _f03AnexosCarregar()
+}
+
+function _f03DataUrlParaBlobUrl(dataUrl) {
+  const [cab, b64] = String(dataUrl).split(',')
+  const mime = (cab.match(/:(.*?);/) || [])[1] || 'application/octet-stream'
+  const bin = atob(b64)
+  const bytes = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  return URL.createObjectURL(new Blob([bytes], { type: mime }))
+}
+function _f03AnexoFechar() {
+  if (_f03AnexoBlobUrl) { URL.revokeObjectURL(_f03AnexoBlobUrl); _f03AnexoBlobUrl = null }
+  closeModal()
+}
+async function _f03AnexoVer(id) {
+  let a = _f03AnexosFila.find(x => x.idLocal === id)
+  if (!a) {
+    try {
+      const r = await fetch(`${_SB_URL}/rest/v1/fichas_anexos?id=eq.${encodeURIComponent(id)}&select=nome,mime,dados,categoria`, { headers: _sbHeaders() })
+      a = r.ok ? (await r.json())[0] : null
+    } catch (e) { a = null }
+  }
+  if (!a) { showToast('Não foi possível abrir o documento.'); return }
+  if (_f03AnexoBlobUrl) URL.revokeObjectURL(_f03AnexoBlobUrl)
+  _f03AnexoBlobUrl = _f03DataUrlParaBlobUrl(a.dados)
+  const ehImg = String(a.mime).startsWith('image/')
+  document.getElementById('modal-root').innerHTML = `
+  <div class="modal-backdrop" onclick="if(event.target===this)_f03AnexoFechar()">
+    <div class="modal-box" style="max-width:860px;width:95vw;max-height:92vh;overflow-y:auto;padding:20px">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;border-bottom:1px solid var(--border);padding-bottom:12px;margin-bottom:12px">
+        <div><div style="font-size:15px;font-weight:700;word-break:break-all">${esc(a.nome)}</div><div style="font-size:12px;color:var(--text-muted)">${esc(a.categoria || '')}</div></div>
+        <button class="btn btn-outline btn-sm" onclick="_f03AnexoFechar()" style="border:none;font-size:16px">✕</button>
+      </div>
+      ${ehImg ? `<img src="${_f03AnexoBlobUrl}" alt="${esc(a.nome)}" style="max-width:100%;border-radius:8px;border:1px solid var(--border)" />`
+              : `<iframe src="${_f03AnexoBlobUrl}" style="width:100%;height:68vh;border:1px solid var(--border);border-radius:8px"></iframe>`}
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;flex-wrap:wrap">
+        ${ehImg ? '' : `<a class="btn btn-outline" href="${_f03AnexoBlobUrl}" target="_blank" rel="noopener">Abrir em nova aba</a>`}
+        <a class="btn btn-outline" href="${_f03AnexoBlobUrl}" download="${esc(a.nome)}">⬇️ Baixar</a>
+        <button class="btn btn-primary" onclick="_f03AnexoFechar()">Fechar</button>
+      </div>
+    </div>
+  </div>`
+}
+
+async function _f03AnexoRemover(id) {
+  if (!_f03AnexosPodeEditar()) { showToast('Somente o conselheiro responsável ou o master pode remover anexos.'); return }
+  const local = _f03AnexosFila.findIndex(x => x.idLocal === id)
+  if (local >= 0) {
+    if (!confirm('Remover "' + _f03AnexosFila[local].nome + '" da fila?')) return
+    _f03AnexosFila.splice(local, 1); _f03AnexosRender(); return
+  }
+  const a = _f03Anexos.find(x => x.id === id)
+  if (!a || !confirm('Remover o documento "' + a.nome + '" desta ficha? Não é possível desfazer.')) return
+  try {
+    const r = await fetch(`${_SB_URL}/rest/v1/fichas_anexos?id=eq.${encodeURIComponent(id)}`, { method: 'DELETE', headers: { ..._sbHeaders(), 'Prefer': 'return=representation' } })
+    const apagadas = r.ok ? await r.json().catch(() => []) : []
+    if (!apagadas.length) { showToast('Não foi possível remover o documento (sem permissão).'); return }
+    _f03Anexos = _f03Anexos.filter(x => x.id !== id)
+    _f03AnexosRender()
+    _f03Log(_f03Ficha.protocolo, 'anexo_removido', { nome: a.nome, categoria: a.categoria })
+    showToast('Documento removido.')
+  } catch (e) { showToast('Erro ao remover: ' + e.message) }
+}
+
 // ── Ações ──
 async function _f03Direcionar() {
   const sel = document.getElementById('f03-dest')
@@ -7785,6 +8019,7 @@ async function _f03Direcionar() {
     fichasEnviadas.unshift(_rowToFicha(f)); _saveState(); buildNav()
     _f03Ficha = f
     _f03Render()
+    await _f03AnexosEnviarFila(f.protocolo)
     showToast(`✅ Ficha ${f.protocolo} direcionada para ${destNome}.`)
   } catch (e) {
     showToast('Erro ao salvar a ficha: ' + e.message)
@@ -7905,7 +8140,7 @@ function _f03Abrir(protocolo) {
 const F03_ACOES = {
   criada: '🆕 Ficha criada', direcionada: '📨 Direcionada', visualizada: '👁️ Visualizada',
   complemento_salvo: '💾 Parecer salvo', ficha_editada: '✏️ Ficha editada', remetida: '🔄 Remetida', encaminhada: '📤 Encaminhada a outro CT',
-  assumida: '✋ Assumida', arquivada: '📦 Demanda arquivada', desarquivada: '📤 Demanda desarquivada', excluida: '🗑️ Ficha excluída', atendimento_atualizado: '🔁 Atendimento atualizado (retorno)'
+  assumida: '✋ Assumida', arquivada: '📦 Demanda arquivada', desarquivada: '📤 Demanda desarquivada', excluida: '🗑️ Ficha excluída', anexo_adicionado: '📎 Documento anexado', anexo_removido: '🗑️ Anexo removido', atendimento_atualizado: '🔁 Atendimento atualizado (retorno)'
 }
 async function _f03Historico(protocolo) {
   protocolo = protocolo || _f03Ficha?.protocolo
@@ -15159,7 +15394,7 @@ function _micDitado(btn) {
   }
 }
 
-const _SELETOR_DITADO = '.form-document input[type="text"], .form-document input:not([type]), .form-document textarea'
+const _SELETOR_DITADO = '.form-document input[type="text"]:not([data-dm]), .form-document input:not([type]), .form-document textarea'
 
 function _ativarDitadoCampo(campo) {
   if (campo.dataset.ditado) return
@@ -15206,6 +15441,79 @@ window.addEventListener('afterprint', () => { document.title = _tituloOriginal }
 // ── INIT: show auth ──
 document.getElementById('app').style.display = 'none'
 document.getElementById('pending-screen').style.display = 'none'
+
+// ── DATAS: o usuário digita dia/mês/ano e as barras entram sozinhas (sem calendário) ──
+// Todo <input type="date"> da tela vira um campo de texto "dd/mm/aaaa" com máscara. Por baixo, o
+// campo continua se comportando como data: .value devolve (e aceita) "aaaa-mm-dd", como antes,
+// e .type continua "date" — assim salvar, ler, imprimir e exportar para Word seguem iguais.
+// Campos criados depois (as telas são montadas por JavaScript) são convertidos automaticamente.
+;(function () {
+  const nativoValor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')
+  const mascara = (digitos, apagando) => {
+    const d = digitos.slice(0, 8)
+    let s = d.length <= 2 ? d : d.length <= 4 ? d.slice(0, 2) + '/' + d.slice(2) : d.slice(0, 2) + '/' + d.slice(2, 4) + '/' + d.slice(4)
+    if (!apagando && (d.length === 2 || d.length === 4)) s += '/'
+    return s
+  }
+  // "dd/mm/aaaa" válido → "aaaa-mm-dd"; qualquer outra coisa → ''
+  const paraIso = br => {
+    const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(br)
+    if (!m) return ''
+    const d = +m[1], mes = +m[2], a = +m[3]
+    const t = new Date(a, mes - 1, d)
+    if (a < 1900 || t.getFullYear() !== a || t.getMonth() !== mes - 1 || t.getDate() !== d) return ''
+    return `${m[3]}-${m[2]}-${m[1]}`
+  }
+  const paraBr = iso => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || '')
+    return m ? `${m[3]}/${m[2]}/${m[1]}` : ''
+  }
+
+  function converter(el) {
+    if (el.dataset.dm) return
+    const iso = nativoValor.get.call(el)            // valor inicial ainda como data (aaaa-mm-dd)
+    el.setAttribute('type', 'text')
+    el.dataset.dm = '1'
+    el.setAttribute('placeholder', 'dd/mm/aaaa')
+    el.setAttribute('maxlength', '10')
+    el.setAttribute('inputmode', 'numeric')
+    el.setAttribute('autocomplete', 'off')
+    nativoValor.set.call(el, paraBr(iso))
+    Object.defineProperty(el, 'value', {
+      configurable: true,
+      get() { return paraIso(nativoValor.get.call(this)) },
+      set(v) { nativoValor.set.call(this, /^\d{2}\/\d{2}\/\d{4}$/.test(v) ? v : paraBr(v)); marcar(this) }
+    })
+    Object.defineProperty(el, 'type', { configurable: true, get() { return 'date' } })
+
+    el.addEventListener('input', ev => {
+      const apagando = !!ev.inputType && ev.inputType.startsWith('delete')
+      const antes = nativoValor.get.call(el)
+      const depois = mascara(antes.replace(/\D/g, ''), apagando)
+      if (antes !== depois) nativoValor.set.call(el, depois)
+      marcar(el)
+      if (depois.length === 10 && paraIso(depois)) el.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    el.addEventListener('blur', () => marcar(el))
+  }
+
+  // borda vermelha quando a data digitada não existe (ex.: 31/02/2026)
+  function marcar(el) {
+    const t = nativoValor.get.call(el)
+    const invalida = t.length === 10 && !paraIso(t)
+    el.style.outline = invalida ? '2px solid #dc2626' : ''
+    el.title = invalida ? 'Data inválida. Use dia/mês/ano, por exemplo 05/03/2026.' : ''
+  }
+
+  function varrer(raiz) {
+    if (raiz.nodeType !== 1) return
+    if (raiz.matches('input[type="date"]')) converter(raiz)
+    raiz.querySelectorAll('input[type="date"]').forEach(converter)
+  }
+  varrer(document.documentElement)
+  new MutationObserver(muts => muts.forEach(m => m.addedNodes.forEach(varrer)))
+    .observe(document.documentElement, { childList: true, subtree: true })
+})()
 </script>
 </body>
 </html>
