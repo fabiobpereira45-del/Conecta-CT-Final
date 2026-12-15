@@ -1,6 +1,6 @@
 /**
  * GET    /api/requisicoes/:id            → detalhes + mensagens
- * PATCH  /api/requisicoes/:id            → atualizar status
+ * PATCH  /api/requisicoes/:id            → atualizar status e/ou arquivar (arquivada: true|false)
  * DELETE /api/requisicoes/:id            → excluir a requisição e suas mensagens
  * GET    /api/requisicoes/:id/mensagens  → listar mensagens
  * POST   /api/requisicoes/:id/mensagens  → adicionar mensagem (leitura manual)
@@ -29,7 +29,7 @@ module.exports = async function handler(req, res) {
   // ── PATCH /api/requisicoes/:id ──────────────────────────────────────────
   if (req.method === 'PATCH' && !subpath) {
     const STATUS_VALIDOS = ['Enviada','Em andamento','Concluída','Cancelada','Respondida']
-    const { status, observacao } = req.body
+    const { status, observacao, arquivada } = req.body
 
     if (status && !STATUS_VALIDOS.includes(status)) {
       return res.status(400).json({ error: `Status inválido. Use: ${STATUS_VALIDOS.join(', ')}` })
@@ -37,6 +37,7 @@ module.exports = async function handler(req, res) {
 
     const update = {}
     if (status) update.status = status
+    if (typeof arquivada === 'boolean') update.arquivada = arquivada
 
     const { data, error } = await supabase
       .from('requisicoes')

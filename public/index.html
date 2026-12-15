@@ -2001,7 +2001,7 @@ function buildNav() {
     : 0
   // Count unread/replied requisicoes for badge
   const unreadRequisicoes = (typeof requisicoes !== 'undefined' && Array.isArray(requisicoes))
-    ? requisicoes.filter(r => r.tem_mensagem_nao_lida || r.status === 'Respondida').length
+    ? requisicoes.filter(r => !r.arquivada && (r.tem_mensagem_nao_lida || r.status === 'Respondida')).length
     : 0
   nav.innerHTML = items.map(item => {
     if (item.id === '__sep__') return '<div class="nav-sep"></div>'
@@ -10105,6 +10105,7 @@ async function carregarRequisicoes() {
       tipo: r.tipo,
       status: r.status,
       tem_mensagem_nao_lida: r.tem_mensagem_nao_lida || false,
+      arquivada: !!r.arquivada,
     }))
   } catch(e) {
     console.error('Erro ao carregar requisições:', e)
@@ -10156,6 +10157,7 @@ function _reqObterFiltrados() {
   const status = _reqFiltros.status || '';
 
   const filtrados = list.filter(r => {
+    if (!!r.arquivada !== _reqMostrarArquivadas) return false;
     if (cartorio && r.cartorio !== cartorio && !(r.cartorio || '').includes(cartorio)) return false;
     if (status && r.status !== status) return false;
     if (busca) {
@@ -10247,7 +10249,7 @@ function _reqFiltrarEAtualizar() {
   const filtered = _reqObterFiltrados();
 
   if (countEl) {
-    countEl.textContent = `${filtered.length} de ${requisicoes.length} registro(s)${_vêTudo()?' · todos os conselhos':' · suas requisições'}`;
+    countEl.textContent = `${filtered.length} de ${_reqBaseLista().length} registro(s)${_reqMostrarArquivadas ? ' arquivado(s)' : ''}${_vêTudo()?' · todos os conselhos':' · suas requisições'}`;
   }
   if (container) {
     container.innerHTML = _reqRenderizarTabelaHtml(filtered);
@@ -10260,7 +10262,7 @@ function _reqRenderizarTabelaHtml(filtered) {
     return `
     <div class="card card-pad empty" style="text-align:center;padding:40px">
       <svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="var(--border)" stroke-width="1.5" style="margin:0 auto 14px"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-      <p style="color:var(--text-muted)">Nenhuma requisição encontrada com os filtros selecionados.<br>Tente alterar o cartório, o status ou o termo de busca.</p>
+      <p style="color:var(--text-muted)">${_reqMostrarArquivadas ? 'Nenhuma requisição arquivada.' : 'Nenhuma requisição encontrada com os filtros selecionados.<br>Tente alterar o cartório, o status ou o termo de busca.'}</p>
     </div>`;
   }
 
@@ -10327,6 +10329,8 @@ function _reqRenderizarTabelaHtml(filtered) {
             <button title="Visualizar Detalhes" class="btn-action btn-action-primary" onclick="visualizarRequisicao('${r.id}')">
               <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
             </button>
+            ${r.arquivada ? `<button title="Desarquivar" class="btn-action" onclick="arquivarRequisicao('${r.id}', false)"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg></button>`
+              : (r.status === 'Concluída' ? `<button title="Arquivar (sai da lista)" class="btn-action" onclick="arquivarRequisicao('${r.id}', true)"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg></button>` : '')}
             <button title="Excluir Requisição" class="btn-action btn-action-danger" onclick="excluirRequisicao('${r.id}','${esc(r.protocolo)}')">
               <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
             </button>
@@ -10335,6 +10339,47 @@ function _reqRenderizarTabelaHtml(filtered) {
       </tr>`).join('')}
     </tbody>
   </table></div></div>`;
+}
+
+// ── ARQUIVAR REQUISIÇÕES CONCLUÍDAS (saem da lista principal; ficam em "Ver arquivadas") ──
+let _reqMostrarArquivadas = false
+const _reqBaseLista = () => (requisicoes || []).filter(r => !!r.arquivada === _reqMostrarArquivadas)
+const _reqConcluidasVisiveis = () => _reqObterFiltrados().filter(r => r.status === 'Concluída')
+
+function _reqAlternarArquivadas() {
+  _reqMostrarArquivadas = !_reqMostrarArquivadas
+  _reqFiltros.status = ''
+  refreshRequisicoes()
+}
+function _reqErroArquivar(e) {
+  showToast(/arquivada/i.test(e?.message || '')
+    ? 'O banco ainda não tem o recurso de arquivar. Peça ao administrador para executar a migração 020_requisicoes_arquivada.sql.'
+    : 'Não foi possível salvar no servidor: ' + (e?.message || 'erro desconhecido'))
+}
+async function arquivarRequisicao(id, arquivar) {
+  const alvo = requisicoes.find(r => r.id === id)
+  if (!alvo) return
+  try {
+    await apiFetch(`/api/requisicoes/${id}`, { method: 'PATCH', body: JSON.stringify({ arquivada: arquivar }) })
+    alvo.arquivada = arquivar
+    refreshRequisicoes()
+    showToast(arquivar ? '📦 Requisição arquivada. Use "Ver arquivadas" para consultá-la.' : '📤 Requisição desarquivada.')
+  } catch (e) { _reqErroArquivar(e) }
+}
+async function arquivarConcluidasRequisicoes() {
+  const alvos = _reqConcluidasVisiveis()
+  if (!alvos.length) { showToast('Nenhuma requisição concluída na lista.'); return }
+  if (!confirm(`Arquivar ${alvos.length} requisição(ões) concluída(s)?\n\nElas saem da lista e ficam em "Ver arquivadas", de onde podem ser desarquivadas.`)) return
+  let ok = 0, ultimoErro = null
+  await Promise.all(alvos.map(async r => {
+    try {
+      await apiFetch(`/api/requisicoes/${r.id}`, { method: 'PATCH', body: JSON.stringify({ arquivada: true }) })
+      r.arquivada = true; ok++
+    } catch (e) { ultimoErro = e }
+  }))
+  refreshRequisicoes()
+  if (ultimoErro) _reqErroArquivar(ultimoErro)
+  if (ok) showToast(`📦 ${ok} requisição(ões) arquivada(s).`)
 }
 
 function renderRequisicoes() {
@@ -10347,9 +10392,11 @@ function renderRequisicoes() {
   <div class="page-header" style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px">
     <div>
       <h2>Requisições de Certidão</h2>
-      <p id="req-total-count">${filtered.length} de ${list.length} registro(s)${_vêTudo()?' · todos os conselhos':' · suas requisições'}</p>
+      <p id="req-total-count">${filtered.length} de ${_reqBaseLista().length} registro(s)${_reqMostrarArquivadas ? ' arquivado(s)' : ''}${_vêTudo()?' · todos os conselhos':' · suas requisições'}</p>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
+      ${_reqMostrarArquivadas ? '' : (_reqConcluidasVisiveis().length ? `<button class="btn btn-outline" onclick="arquivarConcluidasRequisicoes()" title="Tira da lista todas as requisições concluídas">📦 Arquivar concluídas (${_reqConcluidasVisiveis().length})</button>` : '')}
+      <button class="btn btn-outline" onclick="_reqAlternarArquivadas()">${_reqMostrarArquivadas ? '📥 Ver requisições ativas' : `📦 Ver arquivadas (${(requisicoes || []).filter(r => r.arquivada).length})`}</button>
       <button id="btn-sync-requisicoes" class="btn btn-outline" onclick="sincronizarRespostasCartorios(false)">
         <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
         Sincronizar Respostas
@@ -10432,6 +10479,8 @@ async function alterarStatusRequisicao(id, novoStatus) {
   const target = requisicoes.find(r => r.id === id)
   if (!target) return
   target.status = novoStatus
+  const desarquivar = target.arquivada && novoStatus !== 'Concluída'
+  if (desarquivar) target.arquivada = false
   refreshRequisicoes()
   buildNav()
   // Salvar no backend
@@ -10439,7 +10488,7 @@ async function alterarStatusRequisicao(id, novoStatus) {
     try {
       await apiFetch(`/api/requisicoes/${id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ status: novoStatus })
+        body: JSON.stringify(desarquivar ? { status: novoStatus, arquivada: false } : { status: novoStatus })
       })
       showToast(`Status atualizado para: ${novoStatus}`)
     } catch(e) {

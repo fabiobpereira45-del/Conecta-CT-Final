@@ -127,6 +127,10 @@ module.exports = async function handler(req, res) {
             novasRespostas++
             detalhes.push({ protocolo: protoUpper, remetente, assunto })
 
+            // Resposta nova de uma requisição arquivada: volta para a lista para ninguém perder o retorno
+            // (se a coluna 'arquivada' ainda não existir no banco, o erro é ignorado)
+            await supabase.from('requisicoes').update({ arquivada: false }).eq('id', reqItem.id)
+
             // Atualiza status para 'Respondida'
             if (['Enviada', 'Em andamento'].includes(reqItem.status)) {
               await supabase
